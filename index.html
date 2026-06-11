@@ -1,0 +1,1890 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AetherFlow AR - by Shivansh Upadhayay</title>
+    
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;700&display=swap" rel="stylesheet">
+    
+    <!-- MediaPipe Hands CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        :root {
+            --bg-color: #050510;
+            --text-color: #ffffff;
+            --glass-bg: rgba(20, 25, 40, 0.4);
+            --glass-border: rgba(255, 255, 255, 0.15);
+            --glass-blur: blur(16px);
+            --accent: #00ffcc;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Space Grotesk', -apple-system, BlinkMacSystemFont, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            overflow: hidden;
+        }
+
+        .video-container {
+            position: absolute;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        .input_video {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1); /* Mirror */
+            z-index: 0; /* Let the raw camera sit behind */
+            filter: brightness(0.6) contrast(1.1); /* Subtle dark to make neon pop */
+        }
+
+        /* 
+         * Background Canvas captures the video frame and applies the matrix rain/starfield 
+         */
+        #bgCanvas, #mainCanvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1); /* Mirror */
+        }
+        
+        #bgCanvas {
+            z-index: 1;
+            pointer-events: none;
+        }
+
+        #mainCanvas {
+            z-index: 5;
+            pointer-events: none;
+            /* We use mix-blend-mode for the glowing effects in canvas */
+        }
+
+        /* UI Overlays */
+        #hud {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            z-index: 10;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            pointer-events: none;
+        }
+
+        .panel {
+            background: var(--glass-bg);
+            backdrop-filter: var(--glass-blur);
+            -webkit-backdrop-filter: var(--glass-blur);
+            border: 1px solid var(--glass-border);
+            border-radius: 12px;
+            padding: 15px 20px;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+            pointer-events: auto;
+            transition: border-color 0.4s, box-shadow 0.4s, transform 0.3s;
+        }
+        .panel:hover {
+            border-color: var(--accent);
+            box-shadow: 0 0 18px rgba(0, 255, 204, 0.3), 0 10px 40px rgba(0, 0, 0, 0.5);
+            transform: scale(1.02);
+        }
+
+        .stat {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 8px;
+            font-size: 0.9rem;
+            color: rgba(255, 255, 255, 0.8);
+            min-width: 180px;
+        }
+        .stat:last-child { margin-bottom: 0; }
+        .stat span.val { font-weight: bold; color: var(--accent); }
+
+        /* Themes */
+        #themes {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 10;
+            display: flex;
+            gap: 10px;
+            background: var(--glass-bg);
+            backdrop-filter: var(--glass-blur);
+            border: 1px solid var(--glass-border);
+            border-radius: 30px;
+            padding: 8px;
+            transition: opacity 0.5s;
+        }
+
+        .theme-btn {
+            background: transparent;
+            border: 1px solid transparent;
+            color: white;
+            padding: 8px 16px;
+            border-radius: 20px;
+            cursor: pointer;
+            transition: 0.3s ease;
+            font-weight: 500;
+        }
+        
+        .theme-btn.active {
+            background: rgba(255,255,255,0.15);
+            border-color: rgba(255,255,255,0.3);
+            text-shadow: 0 0 10px white;
+        }
+
+        /* Start Overlay */
+        #startOverlay {
+            position: absolute;
+            inset: 0;
+            background: rgba(0,0,0,0.85);
+            z-index: 100;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            backdrop-filter: blur(10px);
+            transition: opacity 0.5s ease;
+        }
+
+        .start-btn {
+            padding: 16px 40px;
+            font-size: 1.2rem;
+            background: linear-gradient(45deg, #ff00cc, #3333ff);
+            border: none;
+            color: white;
+            border-radius: 30px;
+            cursor: pointer;
+            box-shadow: 0 0 20px rgba(255, 0, 204, 0.5);
+            font-weight: bold;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            transition: transform 0.2s;
+        }
+        .start-btn:hover { transform: scale(1.05); }
+
+        .hidden { opacity: 0; pointer-events: none; }
+
+        #signature {
+            position: absolute;
+            bottom: 25px;
+            right: 25px;
+            font-size: 0.72rem;
+            color: rgba(255, 255, 255, 0.4);
+            z-index: 9;
+            letter-spacing: 1.8px;
+            text-transform: uppercase;
+            pointer-events: none;
+            transition: opacity 0.5s ease;
+            text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Start Overlay (Required for AudioContext initialization) -->
+    <div id="startOverlay">
+        <h1 style="margin-bottom: 5px; font-weight: 300; letter-spacing: 5px;">AETHERFLOW AR</h1>
+        <p style="margin-bottom: 22px; font-size: 0.9rem; color: #00ffcc; letter-spacing: 2px; text-transform: uppercase;">A Kinetic Synesthesia Playground</p>
+        <p style="margin-bottom: 38px; color: #888; font-size: 0.85rem;">Designed & Developed by Shivansh Upadhayay</p>
+        <button class="start-btn" id="startBtn">Enter Experience</button>
+    </div>
+
+    <div class="video-container">
+        <video class="input_video" autoplay playsinline></video>
+        <canvas id="bgCanvas"></canvas>
+        <canvas id="mainCanvas"></canvas>
+    </div>
+
+    <!-- UI Overlay -->
+    <div id="hud" class="hidden">
+        <div class="panel">
+            <div class="stat">Hands Detected: <span class="val" id="ui-hands">0</span></div>
+            <div class="stat">FPS: <span class="val" id="ui-fps">0</span></div>
+        </div>
+        <div class="panel">
+            <div class="stat">Gesture: <span class="val" id="ui-gesture">None</span></div>
+            <div class="stat">Spread: <span class="val" id="ui-spread">0%</span></div>
+        </div>
+        <div class="panel">
+            <div class="stat">Pop Score: <span class="val" id="ui-score">0</span></div>
+            <div class="stat" style="font-size: 0.75rem; opacity: 0.6; margin-top: 4px; line-height: 1.2;">
+                👉 Slice Strings<br>
+                👉 Pop Bubbles (+10pts)<br>
+                👉 Flake fist wide: Supernova!
+            </div>
+        </div>
+    </div>
+
+    <div id="themes" class="hidden">
+        <button class="theme-btn active" data-theme="Rainbow">Rainbow</button>
+        <button class="theme-btn" data-theme="Cyberpunk">Cyberpunk</button>
+        <button class="theme-btn" data-theme="Lava">Lava</button>
+        <button class="theme-btn" data-theme="Ocean">Ocean</button>
+        <button class="theme-btn" data-theme="Galaxy">Galaxy</button>
+        <div style="width: 1px; background: rgba(255,255,255,0.2); margin: 4px 6px;"></div>
+        <button class="theme-btn" id="exportBtn" style="color: var(--accent); font-weight: bold;">📸 Export Art</button>
+    </div>
+
+    <!-- Active Experience Developer Signature -->
+    <div id="signature" class="hidden">AetherFlow AR | Made by Shivansh Upadhayay</div>
+
+<script>
+/** 
+ * GLOBALS & CONFIG
+ */
+const videoElement = document.querySelector('.input_video');
+const bgCanvas = document.getElementById('bgCanvas');
+const mainCanvas = document.getElementById('mainCanvas');
+const bgCtx = bgCanvas.getContext('2d');
+const ctx = mainCanvas.getContext('2d');
+
+let width = window.innerWidth;
+let height = window.innerHeight;
+
+let time = 0;
+let lastTime = performance.now();
+let framesThisSecond = 0;
+let lastFpsTime = performance.now();
+
+let currentHands = []; // Latest data from MediaPipe
+let currentHandedness = []; // Handedness classifications from MediaPipe
+let handVelocities = 0; // Average hand movement speed
+
+// Theme Config
+let currentTheme = 'Rainbow';
+const themes = {
+    'Rainbow':   (t, index, total) => `hsl(${(t * 100 + index * (360/total)) % 360}, 100%, 60%)`,
+    'Cyberpunk': (t, index, total) => (index % 2 === 0) ? '#ff003c' : '#00f0ff',
+    'Lava':      (t, index, total) => `hsl(${(10 + (index * 10)) % 40}, 100%, ${50 + Math.sin(t)*10}%)`,
+    'Ocean':     (t, index, total) => `hsl(${180 + (index * 20)}, 100%, 60%)`,
+    'Galaxy':    (t, index, total) => `hsl(${260 + Math.sin(t*2 + index)*40}, 100%, 65%)`
+};
+
+// Physics Engines Data
+let particles = [];
+let ripples = [];
+const FINGER_TIPS = [4, 8, 12, 16, 20];
+
+// Matrix Background
+let matrixColumns = [];
+const fontSize = 16;
+let maxColumns = 0;
+
+// Audio Node References
+let audioCtx = null;
+let humOsc = null;
+let humGain = null;
+let delayNode = null;
+let delayFeedback = null;
+
+// Scales (Pentatonic Scales for Harp and Bubbles to keep it perfectly musical)
+const HARP_FREQS = [261.63, 293.66, 329.63, 392.00, 440.00, 523.25, 587.33, 659.25]; // C4 to E5
+const HARP_NAMES = ['C4', 'D4', 'E4', 'G4', 'A4', 'C5', 'D5', 'E5'];
+const BUBBLE_FREQS = [523.25, 587.33, 659.25, 783.99, 880.00, 1046.50, 1174.66, 1318.51]; // C5 to E6
+
+// Game & Instrument State
+let harpStrings = [];
+let bubbles = [];
+let score = 0;
+
+// Fluid Dynamics Flow Field Globals
+let flowField = [];
+const flowGridSize = 35;
+let flowCols = 0;
+let flowRows = 0;
+
+// Neon Air-Painting Globals
+let paintTrails = [];
+let isDrawingModeActive = false;
+let isPainting = [false, false];
+let lastLeftPinkyPinchState = [false, false]; // For toggling Draw Mode (Thumb + Pinky)
+
+// Drum Machine Globals
+let drumPads = [];
+
+// Holographic Parallax Globals
+let parallaxX = 0;
+let parallaxY = 0;
+let lastFingersState = [{}, {}]; // Tracks { tipIndex: {x, y} } for plucking detection
+let plasmaIntensity = 0; // Accumulates when hands are near
+let handFistStates = [false, false];
+let lastFistTimes = [0, 0];
+let gestureClearTime = 0; // Timer to clear gesture labels on HUD
+
+// UI Elements
+const uiHands = document.getElementById('ui-hands');
+const uiFps = document.getElementById('ui-fps');
+const uiGesture = document.getElementById('ui-gesture');
+const uiSpread = document.getElementById('ui-spread');
+
+/**
+ * INITIALIZATION
+ */
+function resize() {
+    width = window.innerWidth;
+    height = window.innerHeight;
+    bgCanvas.width = width;
+    bgCanvas.height = height;
+    mainCanvas.width = width;
+    mainCanvas.height = height;
+    
+    maxColumns = Math.floor(width / fontSize);
+    matrixColumns = new Array(maxColumns).fill(1).map(() => Math.random() * height/fontSize);
+
+    // Initialize Harp Strings spread evenly across screen width
+    const stringCount = HARP_FREQS.length;
+    harpStrings = HARP_FREQS.map((freq, i) => {
+        return {
+            x: (i + 1) * (width / (stringCount + 1)),
+            freq: freq,
+            name: HARP_NAMES[i],
+            vibration: 0
+        };
+    });
+
+    // Initialize Fluid flow field grid dimensions
+    flowCols = Math.ceil(width / flowGridSize);
+    flowRows = Math.ceil(height / flowGridSize);
+    flowField = new Array(flowCols).fill(0).map(() => 
+        new Array(flowRows).fill(0).map(() => ({ vx: 0, vy: 0 }))
+    );
+
+    // Initialize Drum Pads in bottom right corner
+    drumPads = [
+        { name: 'KICK', x: width - 215, y: height - 80, radius: 36, color: '#ff3366', pulse: 0, lastTriggerTime: 0, play: playKick },
+        { name: 'SNARE', x: width - 130, y: height - 80, radius: 36, color: '#cc33ff', pulse: 0, lastTriggerTime: 0, play: playSnare },
+        { name: 'HI-HAT', x: width - 45, y: height - 80, radius: 30, color: '#ffcc00', pulse: 0, lastTriggerTime: 0, play: playHiHat }
+    ];
+}
+window.addEventListener('resize', resize);
+resize();
+
+// UI Theme Switcher
+document.querySelectorAll('.theme-btn[data-theme]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+        document.querySelectorAll('.theme-btn[data-theme]').forEach(b => b.classList.remove('active'));
+        e.target.classList.add('active');
+        currentTheme = e.target.getAttribute('data-theme');
+        document.documentElement.style.setProperty('--accent', themes[currentTheme](0, 1, 1));
+    });
+});
+
+// Bind Export Button
+document.getElementById('exportBtn').addEventListener('click', exportCanvas);
+
+// Start button triggers AudioContext and hides overlay
+document.getElementById('startBtn').addEventListener('click', () => {
+    document.getElementById('startOverlay').classList.add('hidden');
+    document.getElementById('hud').classList.remove('hidden');
+    document.getElementById('themes').classList.remove('hidden');
+    document.getElementById('signature').classList.remove('hidden'); // Reveal developer signature
+    initAudio();
+    initMediaPipe();
+    requestAnimationFrame(renderLoop);
+});
+
+
+/**
+ * AUDIO ENGINE
+ */
+function initAudio() {
+    try {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        
+        // Continuous Hum
+        humOsc = audioCtx.createOscillator();
+        humGain = audioCtx.createGain();
+        
+        humOsc.type = 'sine';
+        humOsc.frequency.value = 100;
+        humGain.gain.value = 0; // Mute until hands are seen
+        
+        humOsc.connect(humGain);
+        humGain.connect(audioCtx.destination);
+        humOsc.start();
+
+        // Delay / Echo effect for premium ambient feel
+        delayNode = audioCtx.createDelay(1.0);
+        delayFeedback = audioCtx.createGain();
+        
+        delayNode.delayTime.setValueAtTime(0.3, audioCtx.currentTime); // 300ms delay
+        delayFeedback.gain.setValueAtTime(0.35, audioCtx.currentTime); // 35% echo feedback
+        
+        delayNode.connect(delayFeedback);
+        delayFeedback.connect(delayNode);
+        
+        // Direct delay connection to destination
+        delayNode.connect(audioCtx.destination);
+    } catch(e) {
+        console.error("Web Audio API failed", e);
+    }
+}
+
+// Polyphonic Synth Note Generator
+function playSynthNote(freq, type = 'sine', duration = 0.5, volume = 0.2, useDelay = false) {
+    if (!audioCtx) return;
+    try {
+        const osc = audioCtx.createOscillator();
+        const gainNode = audioCtx.createGain();
+        
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        
+        // Volume envelope: rapid attack, smooth exponential decay
+        gainNode.gain.setValueAtTime(0.001, audioCtx.currentTime);
+        gainNode.gain.linearRampToValueAtTime(volume, audioCtx.currentTime + 0.03);
+        gainNode.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+        
+        osc.connect(gainNode);
+        
+        if (useDelay && delayNode) {
+            gainNode.connect(delayNode);
+        }
+        gainNode.connect(audioCtx.destination);
+        
+        osc.start();
+        osc.stop(audioCtx.currentTime + duration + 0.05);
+    } catch (e) {
+        console.error("Error playing synth note:", e);
+    }
+}
+
+function triggerZap() {
+    if (!audioCtx) return;
+    const osc = audioCtx.createOscillator();
+    const gainNode = audioCtx.createGain();
+    
+    // Zap sound profile (pitch sweep)
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(800, audioCtx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(40, audioCtx.currentTime + 0.12);
+    
+    gainNode.gain.setValueAtTime(0.3, audioCtx.currentTime);
+    gainNode.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.12);
+    
+    osc.connect(gainNode);
+    gainNode.connect(audioCtx.destination);
+    
+    osc.start();
+    osc.stop(audioCtx.currentTime + 0.15);
+}
+
+function updateHum(activeHands) {
+    if (!audioCtx || !humGain) return;
+    if (activeHands.length === 0) {
+        humGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.15);
+        return;
+    }
+
+    if (activeHands.length === 1) {
+        // Modulate with single hand: height controls pitch, velocity controls volume
+        const hand = activeHands[0];
+        const indexTip = hand[8];
+        const targetFreq = 90 + (1 - indexTip.y) * 120; // 90Hz to 210Hz
+        const targetVolume = 0.02 + Math.min(handVelocities * 1.5, 0.06);
+
+        humOsc.frequency.setTargetAtTime(targetFreq, audioCtx.currentTime, 0.15);
+        humGain.gain.setTargetAtTime(targetVolume, audioCtx.currentTime, 0.15);
+    } else {
+        // Modulate with two hands: proximity controls pitch and volume
+        const p1 = activeHands[0][8];
+        const p2 = activeHands[1][8];
+        const dx = p1.x - p2.x;
+        const dy = p1.y - p2.y;
+        const dist = Math.sqrt(dx*dx + dy*dy);
+        
+        // Closer hands = intense high-pitched hover effect
+        const targetFreq = 100 + (1 - Math.min(dist, 0.8)) * 320;
+        const targetVolume = 0.03 + (1 - Math.min(dist, 0.8)) * 0.12;
+        
+        humOsc.frequency.setTargetAtTime(targetFreq, audioCtx.currentTime, 0.1);
+        humGain.gain.setTargetAtTime(targetVolume, audioCtx.currentTime, 0.1);
+    }
+}
+
+/**
+ * MATH & STATE LOGIC
+ */
+function getDist(p1, p2) {
+    return Math.hypot(p1.x - p2.x, p1.y - p2.y);
+}
+
+// Convert normalized landmark to specific canvas scale (Note: canvas is horizontally flipped)
+function mapToCanvas(point) {
+    return { x: point.x * width, y: point.y * height };
+}
+
+let lastPinchState = [false, false]; // Prevents rapid re-triggering
+
+function triggerSupernova(centerPos, handIdx) {
+    // Synth audio explosion: low sawtooth sweep + high chime
+    playSynthNote(80, 'sawtooth', 1.8, 0.3, true);
+    playSynthNote(660, 'sine', 1.2, 0.2, true);
+    
+    // Giant expanding ripple
+    ripples.push({
+        x: centerPos.x,
+        y: centerPos.y,
+        radius: 0,
+        maxRadius: 400 + Math.random() * 100,
+        life: 1.4,
+        color: '#ffffff'
+    });
+    
+    // Massive particle explosion
+    const explosionColor = themes[currentTheme](time, handIdx, 2);
+    for (let i = 0; i < 40; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 4 + Math.random() * 16;
+        particles.push({
+            x: centerPos.x,
+            y: centerPos.y,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed - 2, // Slight upward bias
+            life: 1.2 + Math.random() * 0.4,
+            color: Math.random() > 0.4 ? explosionColor : '#ffffff',
+            size: Math.random() * 4 + 2
+        });
+    }
+
+    // Gameplay integration: Pop all bubbles within blast range
+    let popCount = 0;
+    bubbles.forEach(b => {
+        if (!b.popped) {
+            const d = getDist(centerPos, { x: b.x, y: b.y });
+            if (d < 350) {
+                b.popped = true;
+                popCount++;
+            }
+        }
+    });
+
+    if (popCount > 0) {
+        score += popCount * 15;
+        const scoreEl = document.getElementById('ui-score');
+        if (scoreEl) scoreEl.innerText = score;
+    }
+
+    uiGesture.innerText = "SUPERNOVA BLAST!";
+    gestureClearTime = performance.now() + 2000; // Hold for 2s
+}
+
+function detectGestures() {
+    if (!currentHands.length) {
+        // Reset painting state if hands are lost
+        isPainting = [false, false];
+        return;
+    }
+    
+    let activeSpread = 0;
+
+    currentHands.forEach((hand, idx) => {
+        // 1. Pinch Detection: Thumb (4) and Index (8)
+        const thumb = hand[4];
+        const index = hand[8];
+        const dist = getDist(thumb, index);
+        
+        const isPinching = dist < 0.05; // 5% of screen screen distance
+        
+        if (isPinching && !lastPinchState[idx]) {
+            const midpoint = {
+                x: (thumb.x + index.x) / 2, 
+                y: (thumb.y + index.y) / 2
+            };
+            createShockwave(mapToCanvas(midpoint), themes[currentTheme](time, 1, 1));
+            triggerZap();
+            uiGesture.innerText = "PINCH !";
+            gestureClearTime = performance.now() + 1000; // Hold for 1s
+        }
+        lastPinchState[idx] = isPinching;
+
+        // 2. Draw Mode Toggle: Thumb (4) and Pinky (20) pinch
+        const pinkyDist = getDist(hand[4], hand[20]);
+        const isPinkyPinching = pinkyDist < 0.05;
+        if (isPinkyPinching && !lastLeftPinkyPinchState[idx]) {
+            isDrawingModeActive = !isDrawingModeActive;
+            triggerZap();
+            uiGesture.innerText = isDrawingModeActive ? "PAINT ON" : "PAINT OFF";
+            gestureClearTime = performance.now() + 1500;
+        }
+        lastLeftPinkyPinchState[idx] = isPinkyPinching;
+
+        // 3. Drawing Stroke Recording
+        if (isDrawingModeActive) {
+            if (isPinching) {
+                const pt = mapToCanvas(hand[8]);
+                if (!isPainting[idx]) {
+                    paintTrails.push([]);
+                    isPainting[idx] = true;
+                }
+                const activeStroke = paintTrails[paintTrails.length - 1];
+                if (activeStroke) {
+                    activeStroke.push({
+                        x: pt.x,
+                        y: pt.y,
+                        color: themes[currentTheme](time, paintTrails.length, 5)
+                    });
+                }
+                
+                // Keep performance optimal: cap maximum drawn points
+                let totalPts = paintTrails.reduce((s, st) => s + st.length, 0);
+                if (totalPts > 1200) {
+                    if (paintTrails[0] && paintTrails[0].length > 0) {
+                        paintTrails[0].shift();
+                        if (paintTrails[0].length === 0) paintTrails.shift();
+                    }
+                }
+            } else {
+                isPainting[idx] = false;
+            }
+        } else {
+            isPainting[idx] = false;
+        }
+
+        // 4. Fist-to-Open Supernova detection
+        const spread = getDist(hand[8], hand[20]);
+        const spreadPct = Math.min(Math.round(spread * 300), 100);
+        if (idx === 0) activeSpread = spreadPct; // Display Hand 0 spread on HUD
+
+        if (spreadPct < 22) {
+            if (!handFistStates[idx]) {
+                handFistStates[idx] = true;
+                lastFistTimes[idx] = performance.now();
+            }
+        } else if (spreadPct > 80) {
+            const timeSinceFist = performance.now() - lastFistTimes[idx];
+            if (handFistStates[idx] && timeSinceFist < 380) {
+                triggerSupernova(mapToCanvas(hand[9]), idx);
+            }
+            handFistStates[idx] = false; // Reset
+        }
+    });
+
+    uiSpread.innerText = activeSpread + '%';
+    
+    // Clear custom gesture text after duration
+    if (performance.now() > gestureClearTime) {
+        uiGesture.innerText = isDrawingModeActive ? "Paint Active" : (activeSpread > 50 ? "Open Hand" : "Fist");
+    }
+}
+
+/**
+ * EFFECTS & PHYSICS
+ */
+function createParticles(pos, color, count = 3) {
+    for (let i=0; i<count; i++) {
+        particles.push({
+            x: pos.x,
+            y: pos.y,
+            vx: (Math.random() - 0.5) * 8,
+            vy: (Math.random() - 0.5) * 8,
+            life: 1.0,
+            color: color,
+            size: Math.random() * 3 + 1
+        });
+    }
+}
+
+function createShockwave(pos, color) {
+    ripples.push({
+        x: pos.x,
+        y: pos.y,
+        radius: 0,
+        maxRadius: 150 + Math.random() * 100,
+        life: 1.0,
+        color: color
+    });
+}
+
+function updateAndDrawPaintTrails() {
+    paintTrails.forEach((stroke) => {
+        if (stroke.length < 2) return;
+        
+        ctx.beginPath();
+        ctx.moveTo(stroke[0].x, stroke[0].y);
+        
+        for (let i = 1; i < stroke.length; i++) {
+            // Quadratic interpolation for ultra-smooth Bezier curves
+            const xc = (stroke[i].x + stroke[i - 1].x) / 2;
+            const yc = (stroke[i].y + stroke[i - 1].y) / 2;
+            ctx.quadraticCurveTo(stroke[i - 1].x, stroke[i - 1].y, xc, yc);
+        }
+        
+        const firstPt = stroke[0];
+        ctx.strokeStyle = firstPt.color || '#fff';
+        ctx.lineWidth = 6;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        
+        ctx.shadowBlur = 12;
+        ctx.shadowColor = firstPt.color || '#fff';
+        ctx.stroke();
+        ctx.shadowBlur = 0; // reset
+    });
+}
+
+function exportCanvas() {
+    try {
+        const exportCanvas = document.createElement('canvas');
+        exportCanvas.width = width;
+        exportCanvas.height = height;
+        const exportCtx = exportCanvas.getContext('2d');
+        
+        // 1. Draw mirrored webcam background
+        exportCtx.save();
+        exportCtx.translate(width, 0);
+        exportCtx.scale(-1, 1);
+        exportCtx.drawImage(videoElement, 0, 0, width, height);
+        exportCtx.restore();
+        
+        // 2. Layer background matrix effects and main canvas paintings
+        exportCtx.drawImage(bgCanvas, 0, 0);
+        exportCtx.drawImage(mainCanvas, 0, 0);
+        
+        // 3. Trigger image file download
+        const dataURL = exportCanvas.toDataURL('image/png');
+        const link = document.createElement('a');
+        link.download = 'neon-aura-art.png';
+        link.href = dataURL;
+        link.click();
+        
+        // 4. Trigger white camera flash screen effect
+        const flash = document.createElement('div');
+        flash.style.position = 'fixed';
+        flash.style.inset = '0';
+        flash.style.backgroundColor = '#ffffff';
+        flash.style.zIndex = '9999';
+        flash.style.opacity = '1.0';
+        flash.style.transition = 'opacity 0.5s ease-out';
+        document.body.appendChild(flash);
+        
+        // Animate flash fading out
+        setTimeout(() => {
+            flash.style.opacity = '0';
+            setTimeout(() => flash.remove(), 500);
+        }, 50);
+        
+        // 5. Play chime shutter beep sound
+        playSynthNote(880, 'sine', 0.1, 0.22);
+    } catch (e) {
+        console.error("Export canvas failed:", e);
+    }
+}
+
+function playKick() {
+    if (!audioCtx) return;
+    try {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        
+        // Kick sweep: rapid pitch drop from 150Hz to 0.01Hz
+        osc.frequency.setValueAtTime(150, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.3);
+        
+        gain.gain.setValueAtTime(0.6, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.3);
+        
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.35);
+    } catch (e) {
+        console.error("Kick play failed:", e);
+    }
+}
+
+function playSnare() {
+    if (!audioCtx) return;
+    try {
+        // 1. Synthesize white noise buffer
+        const bufferSize = audioCtx.sampleRate * 0.22; // 220ms
+        const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+            data[i] = Math.random() * 2 - 1;
+        }
+        
+        const noiseNode = audioCtx.createBufferSource();
+        noiseNode.buffer = buffer;
+        
+        // 2. Snare filter
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = 'highpass';
+        filter.frequency.setValueAtTime(1000, audioCtx.currentTime);
+        
+        // 3. Volume Envelope
+        const gain = audioCtx.createGain();
+        gain.gain.setValueAtTime(0.35, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.22);
+        
+        noiseNode.connect(filter);
+        filter.connect(gain);
+        gain.connect(audioCtx.destination);
+        
+        noiseNode.start();
+    } catch(e) {
+        console.error("Snare play failed:", e);
+    }
+}
+
+function playHiHat() {
+    if (!audioCtx) return;
+    try {
+        // Fast white noise burst (40ms)
+        const bufferSize = audioCtx.sampleRate * 0.04;
+        const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+            data[i] = Math.random() * 2 - 1;
+        }
+        
+        const noiseNode = audioCtx.createBufferSource();
+        noiseNode.buffer = buffer;
+        
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = 'highpass';
+        filter.frequency.setValueAtTime(9000, audioCtx.currentTime); // Very metallic/crisp
+        
+        const gain = audioCtx.createGain();
+        gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.035);
+        
+        noiseNode.connect(filter);
+        filter.connect(gain);
+        gain.connect(audioCtx.destination);
+        
+        noiseNode.start();
+    } catch(e) {
+        console.error("HiHat play failed:", e);
+    }
+}
+
+function detectDrumTrigger() {
+    if (!drumPads || drumPads.length === 0) return;
+    
+    currentHands.forEach((hand) => {
+        FINGER_TIPS.forEach((tipIndex) => {
+            const pt = mapToCanvas(hand[tipIndex]);
+            
+            drumPads.forEach((pad) => {
+                const dist = Math.hypot(pt.x - pad.x, pt.y - pad.y);
+                
+                // If finger is inside the pad (with bounding box padding)
+                if (dist < pad.radius + 15) {
+                    const now = performance.now();
+                    if (now - pad.lastTriggerTime > 180) { // 180ms trigger debounce
+                        pad.play();
+                        pad.lastTriggerTime = now;
+                        pad.pulse = 1.0; // trigger visual expand animation
+                        
+                        // Increase score
+                        score += 5;
+                        const scoreEl = document.getElementById('ui-score');
+                        if (scoreEl) scoreEl.innerText = score;
+                        
+                        // Spawn colorful sparkles at pad center
+                        createParticles({ x: pad.x, y: pad.y }, pad.color, 8);
+                    }
+                }
+            });
+        });
+    });
+}
+
+function drawDrumPads() {
+    if (!drumPads || drumPads.length === 0) return;
+    
+    drumPads.forEach((pad) => {
+        // Draw the main neon glowing circle
+        ctx.beginPath();
+        const curRadius = pad.radius * (1 + pad.pulse * 0.2); // Expands on hit
+        ctx.arc(pad.x, pad.y, curRadius, 0, Math.PI * 2);
+        
+        ctx.strokeStyle = pad.color;
+        ctx.lineWidth = 2.0 + pad.pulse * 4.0;
+        
+        // Add neon bloom shadow
+        ctx.shadowBlur = 8 + pad.pulse * 20;
+        ctx.shadowColor = pad.color;
+        ctx.stroke();
+        
+        // Draw label
+        ctx.fillStyle = '#ffffff';
+        ctx.font = "bold 9px monospace";
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.shadowBlur = 0; // Clear shadow for text clarity
+        ctx.fillText(pad.name, pad.x, pad.y);
+        
+        // Decay pulse visual
+        if (pad.pulse > 0) {
+            pad.pulse *= 0.88;
+            if (pad.pulse < 0.01) pad.pulse = 0;
+        }
+    });
+}
+
+function updateParallax() {
+    if (currentHands.length > 0) {
+        // Average coordinates of MCP joints (landmark 9) of all detected hands
+        let sumX = 0, sumY = 0;
+        currentHands.forEach((hand) => {
+            sumX += hand[9].x;
+            sumY += hand[9].y;
+        });
+        const avgX = sumX / currentHands.length;
+        const avgY = sumY / currentHands.length;
+        
+        // Map normal [0, 1] bounds to a [-60px, 60px] shift target
+        const targetX = (avgX - 0.5) * 80;
+        const targetY = (avgY - 0.5) * 80;
+        
+        // Linear interpolation for smooth drifting transitions
+        parallaxX += (targetX - parallaxX) * 0.08;
+        parallaxY += (targetY - parallaxY) * 0.08;
+    } else {
+        // Slowly glide back to center if hands are absent
+        parallaxX += (0 - parallaxX) * 0.04;
+        parallaxY += (0 - parallaxY) * 0.04;
+    }
+}
+
+function updateFlowField() {
+    if (!flowField || flowField.length === 0) return;
+    
+    // 1. Inject forces from hand movement velocity
+    currentHands.forEach((hand, hIdx) => {
+        FINGER_TIPS.forEach((tipIndex) => {
+            const pt = mapToCanvas(hand[tipIndex]);
+            const lastPos = lastFingersState[hIdx] ? lastFingersState[hIdx][tipIndex] : null;
+            
+            if (lastPos) {
+                const vx = pt.x - lastPos.x;
+                const vy = pt.y - lastPos.y;
+                const dist = Math.hypot(vx, vy);
+                
+                // Safety check to verify it's actual movement and not tracking jumps
+                if (dist > 1 && dist < width * 0.15) {
+                    const gridX = Math.floor(pt.x / flowGridSize);
+                    const gridY = Math.floor(pt.y / flowGridSize);
+                    
+                    const radius = 2; // Grid cell influence radius
+                    for (let dx = -radius; dx <= radius; dx++) {
+                        for (let dy = -radius; dy <= radius; dy++) {
+                            const cx = gridX + dx;
+                            const cy = gridY + dy;
+                            
+                            if (cx >= 0 && cx < flowCols && cy >= 0 && cy < flowRows) {
+                                const influence = 1 - Math.hypot(dx, dy) / (radius + 1);
+                                if (influence > 0) {
+                                    flowField[cx][cy].vx += vx * influence * 0.22;
+                                    flowField[cx][cy].vy += vy * influence * 0.22;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    });
+
+    // 2. Perform grid diffusion and velocity decay
+    for (let x = 0; x < flowCols; x++) {
+        for (let y = 0; y < flowRows; y++) {
+            const cell = flowField[x][y];
+            
+            let sumVx = 0, sumVy = 0, count = 0;
+            if (x > 0) { sumVx += flowField[x-1][y].vx; sumVy += flowField[x-1][y].vy; count++; }
+            if (x < flowCols - 1) { sumVx += flowField[x+1][y].vx; sumVy += flowField[x+1][y].vy; count++; }
+            if (y > 0) { sumVx += flowField[x][y-1].vx; sumVy += flowField[x][y-1].vy; count++; }
+            if (y < flowRows - 1) { sumVx += flowField[x][y+1].vx; sumVy += flowField[x][y+1].vy; count++; }
+            
+            if (count > 0) {
+                // Mix cell velocity with neighbors (simulates liquid diffusion)
+                cell.vx = cell.vx * 0.85 + (sumVx / count) * 0.12;
+                cell.vy = cell.vy * 0.85 + (sumVy / count) * 0.12;
+            }
+            
+            // Frictional drag decay over time
+            cell.vx *= 0.95;
+            cell.vy *= 0.95;
+        }
+    }
+}
+
+// Background Effect Engine
+function drawBackground() {
+    // Use destination-out to fade out the previous frame's drops, leaving a transparent trail
+    bgCtx.globalCompositeOperation = 'destination-out';
+    bgCtx.fillStyle = `rgba(0, 0, 0, ${0.15 + Math.min(handVelocities*10, 0.5)})`;
+    bgCtx.fillRect(0, 0, width, height);
+    bgCtx.globalCompositeOperation = 'source-over';
+
+    // Matrix Rain Effect mapping to hand speed
+    bgCtx.fillStyle = themes[currentTheme](time, 1, 1);
+    bgCtx.font = fontSize + "px monospace";
+    
+    // Matrix speed boosts when hands move fast
+    let speedMult = 1 + (handVelocities * 100);
+
+    for (let i = 0; i < matrixColumns.length; i++) {
+        // Only draw randomly to keep it sparse like stars/rain
+        if (Math.random() > 0.95) {
+            const char = String.fromCharCode(0x30A0 + Math.random() * 96);
+            const drawX = i * fontSize + parallaxX * 0.3;
+            const drawY = matrixColumns[i] * fontSize + parallaxY * 0.3;
+            bgCtx.fillText(char, drawX, drawY);
+        }
+        
+        matrixColumns[i] += Math.random() * speedMult;
+        
+        if (matrixColumns[i] * fontSize > height && Math.random() > 0.9) {
+            matrixColumns[i] = 0;
+        }
+    }
+}
+
+function updatePhysics() {
+    // Determine if hands are active to pull Galaxy particles
+    let handCenters = [];
+    if (currentTheme === 'Galaxy' && currentHands.length > 0) {
+        handCenters = currentHands.map(h => mapToCanvas(h[9]));
+    }
+
+    // Particles
+    for (let i = particles.length - 1; i >= 0; i--) {
+        let p = particles[i];
+        
+        // Sample velocity flow field force
+        const cellX = Math.floor(p.x / flowGridSize);
+        const cellY = Math.floor(p.y / flowGridSize);
+        if (cellX >= 0 && cellX < flowCols && cellY >= 0 && cellY < flowRows) {
+            const force = flowField[cellX][cellY];
+            // Blend flow field force into particle velocities
+            p.vx += force.vx * 0.06;
+            p.vy += force.vy * 0.06;
+        }
+        
+        // Theme-specific update equations
+        if (currentTheme === 'Lava') {
+            // Rising burning embers
+            p.x += p.vx;
+            p.y += p.vy;
+            p.vy -= 0.08; // upward float
+            p.vx += (Math.random() - 0.5) * 0.45; // slight horizontal jitter
+            p.life -= 0.022;
+            
+            // Fade color dynamically: white -> yellow -> orange -> red -> dark grey
+            const rVal = 255;
+            const gVal = Math.floor(Math.max(0, p.life * 255 * 1.6));
+            const bVal = Math.floor(Math.max(0, (p.life - 0.45) * 255));
+            p.color = `rgb(${rVal}, ${gVal}, ${bVal})`;
+        } 
+        else if (currentTheme === 'Ocean') {
+            // Slow floating water bubbles with drag and wave motion
+            p.vx *= 0.95;
+            p.vy *= 0.95;
+            p.vy -= 0.06; // float upwards
+            p.x += p.vx + Math.sin(time * 5 + p.y * 0.05) * 0.6; // side-to-side drift
+            p.y += p.vy;
+            p.life -= 0.012; // slow fade
+        } 
+        else if (currentTheme === 'Galaxy') {
+            // Star dust pulled gravitationally towards hands
+            if (handCenters.length > 0) {
+                let closestCenter = handCenters[0];
+                let minD = Math.hypot(p.x - closestCenter.x, p.y - closestCenter.y);
+                if (handCenters[1]) {
+                    let d2 = Math.hypot(p.x - handCenters[1].x, p.y - handCenters[1].y);
+                    if (d2 < minD) {
+                        closestCenter = handCenters[1];
+                        minD = d2;
+                    }
+                }
+                
+                // Gravity pull vector
+                if (minD > 15) {
+                    const gravityForce = 0.6;
+                    p.vx += ((closestCenter.x - p.x) / minD) * gravityForce;
+                    p.vy += ((closestCenter.y - p.y) / minD) * gravityForce;
+                }
+            }
+            
+            p.vx *= 0.94;
+            p.vy *= 0.94;
+            p.x += p.vx;
+            p.y += p.vy;
+            p.life -= 0.015;
+        } 
+        else if (currentTheme === 'Cyberpunk') {
+            // Matrix pixel code block fall: no gravity, glitchy jitter
+            p.vy += 0.03;
+            p.vx = (Math.random() - 0.5) * 1.2;
+            p.x += p.vx;
+            p.y += p.vy;
+            p.life -= 0.026;
+        } 
+        else { // Rainbow & Default
+            // Standard fireworks spark gravity arc
+            p.x += p.vx;
+            p.y += p.vy;
+            p.vy += 0.12; // normal gravity
+            p.life -= 0.014;
+        }
+        
+        if (p.life <= 0) {
+            particles.splice(i, 1);
+        } else {
+            ctx.beginPath();
+            
+            // Render styles
+            if (currentTheme === 'Cyberpunk') {
+                // Digital block particle
+                ctx.fillStyle = p.color;
+                ctx.globalAlpha = p.life;
+                ctx.fillRect(p.x - p.size, p.y - p.size, p.size * 2, p.size * 2);
+            } 
+            else if (currentTheme === 'Ocean') {
+                // Bubble ring (outline)
+                ctx.arc(p.x, p.y, p.size * 1.4, 0, Math.PI * 2);
+                ctx.strokeStyle = p.color;
+                ctx.lineWidth = 1.2;
+                ctx.globalAlpha = p.life;
+                ctx.stroke();
+            } 
+            else {
+                // Glowing circular star/spark
+                ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+                ctx.fillStyle = p.color;
+                ctx.globalAlpha = p.life;
+                ctx.fill();
+            }
+        }
+    }
+    
+    // Ripples / Shockwaves
+    for (let i = ripples.length - 1; i >= 0; i--) {
+        let r = ripples[i];
+        r.radius += (r.maxRadius - r.radius) * 0.1; // Ease out
+        r.life -= 0.03;
+        
+        if (r.life <= 0) {
+            ripples.splice(i, 1);
+        } else {
+            ctx.beginPath();
+            ctx.arc(r.x, r.y, r.radius, 0, Math.PI * 2);
+            ctx.strokeStyle = r.color;
+            ctx.lineWidth = 4 * r.life;
+            ctx.globalAlpha = r.life;
+            ctx.stroke();
+        }
+    }
+    ctx.globalAlpha = 1.0; // Reset
+}
+
+function drawPlasmaSphere(palm1, palm2, dist) {
+    const midX = (palm1.x + palm2.x) / 2;
+    const midY = (palm1.y + palm2.y) / 2;
+    
+    const maxRadius = 100;
+    const proximity = Math.max(0, 1 - dist / 320); // 0 (far) to 1 (close)
+    const radius = proximity * maxRadius;
+    
+    if (radius <= 2) return;
+    
+    // Draw glowing composite background plasma ball
+    ctx.save();
+    ctx.translate(midX, midY);
+    ctx.rotate(time * 2.5);
+    
+    let outerGrad = ctx.createRadialGradient(0, 0, radius * 0.15, 0, 0, radius);
+    const color1 = themes[currentTheme](time, 1, 3);
+    const color2 = themes[currentTheme](time + 1.2, 2, 3);
+    
+    outerGrad.addColorStop(0, '#ffffff');
+    outerGrad.addColorStop(0.25, color1);
+    outerGrad.addColorStop(0.7, color2);
+    outerGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+    
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.fillStyle = outerGrad;
+    ctx.fill();
+    
+    // Draw turbulent inner core (counter-rotating)
+    ctx.rotate(-time * 5);
+    let innerGrad = ctx.createRadialGradient(-radius*0.1, -radius*0.1, 0, 0, 0, radius * 0.5);
+    innerGrad.addColorStop(0, '#ffffff');
+    innerGrad.addColorStop(0.5, themes[currentTheme](time + 2.0, 3, 3));
+    innerGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+    
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 0.55, 0, Math.PI * 2);
+    ctx.fillStyle = innerGrad;
+    ctx.fill();
+    ctx.restore();
+    
+    // Shoot jaggy lightning electric arcs from fingertips of BOTH hands into plasma core
+    currentHands.forEach((hand, handIdx) => {
+        FINGER_TIPS.forEach((tipIndex, idx) => {
+            const tipPt = mapToCanvas(hand[tipIndex]);
+            
+            // Randomly trigger arcs to keep it looking dynamic and glitchy
+            if (Math.random() > 0.4) {
+                ctx.beginPath();
+                ctx.moveTo(tipPt.x, tipPt.y);
+                
+                const segments = 4;
+                const strokeColor = themes[currentTheme](time, idx + handIdx * 5, 10);
+                
+                for (let i = 1; i < segments; i++) {
+                    const ratio = i / segments;
+                    // Midpoint coords
+                    const interX = tipPt.x + (midX - tipPt.x) * ratio;
+                    const interY = tipPt.y + (midY - tipPt.y) * ratio;
+                    
+                    // Vector calculation for perpendicular displacement
+                    const dx = midX - tipPt.x;
+                    const dy = midY - tipPt.y;
+                    const length = Math.hypot(dx, dy);
+                    const perpX = -dy / length;
+                    const perpY = dx / length;
+                    
+                    // Apply random jitter perpendicular to path
+                    const jitter = (Math.random() - 0.5) * 35 * proximity;
+                    const curX = interX + perpX * jitter;
+                    const curY = interY + perpY * jitter;
+                    
+                    ctx.lineTo(curX, curY);
+                }
+                
+                ctx.lineTo(midX, midY);
+                ctx.strokeStyle = '#ffffff';
+                ctx.lineWidth = 1.5 + Math.random() * 2 * proximity;
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = strokeColor;
+                ctx.stroke();
+                ctx.shadowBlur = 0; // reset
+            }
+        });
+    });
+    
+    // Continuous sparks shooting out of plasma sphere
+    if (Math.random() > 0.3) {
+        createParticles({ x: midX, y: midY }, themes[currentTheme](time, 4, 5), 2);
+    }
+}
+
+function updateAndDrawHarp() {
+    harpStrings.forEach((str) => {
+        // Draw the vibrating string
+        ctx.beginPath();
+        
+        const segments = 40;
+        const segmentHeight = height / segments;
+        
+        // Dynamic color based on theme
+        const baseColor = themes[currentTheme](time, str.x / width * 10, 10);
+        ctx.strokeStyle = baseColor;
+        ctx.lineWidth = 1.5 + str.vibration * 3.5;
+        
+        // Neon glow effect when vibrating
+        ctx.shadowBlur = 4 + str.vibration * 15;
+        ctx.shadowColor = baseColor;
+        
+        ctx.moveTo(str.x, 0);
+        for (let i = 1; i <= segments; i++) {
+            const y = i * segmentHeight;
+            // Pinned string math: sine wave amplitude factor is zero at y=0 and y=height
+            const pinFactor = Math.sin(Math.PI * y / height);
+            // High frequency wave oscillation
+            const wave = Math.sin(time * 50 + y * 0.04) * str.vibration * 12;
+            const xOffset = wave * pinFactor;
+            
+            ctx.lineTo(str.x + xOffset, y);
+        }
+        ctx.stroke();
+        
+        // Draw the key label at the top and bottom
+        ctx.fillStyle = "rgba(255, 255, 255, 0.4)";
+        ctx.font = "10px monospace";
+        ctx.textAlign = "center";
+        ctx.shadowBlur = 0; // Disable shadow for text readability
+        ctx.fillText(str.name, str.x, 30);
+        ctx.fillText(str.name, str.x, height - 30);
+
+        // Decay string vibration over time
+        if (str.vibration > 0) {
+            str.vibration *= 0.94; // Decay rate
+            if (str.vibration < 0.01) str.vibration = 0;
+        }
+    });
+}
+
+function detectHarpPlucking() {
+    // Clear last positions for hands that are currently missing
+    for (let h = 0; h < 2; h++) {
+        if (!currentHands[h]) {
+            lastFingersState[h] = {};
+        }
+    }
+
+    currentHands.forEach((hand, h) => {
+        FINGER_TIPS.forEach((tipIndex) => {
+            const pt = mapToCanvas(hand[tipIndex]);
+            const lastPos = lastFingersState[h][tipIndex];
+            
+            if (lastPos) {
+                // Ignore teleporting/jumps (e.g. if hand tracking was lost and regained)
+                if (Math.abs(lastPos.x - pt.x) < width * 0.25) {
+                    harpStrings.forEach((str) => {
+                        // Check if line segment from lastPos to pt crossed the vertical line at str.x
+                        const crossed = (lastPos.x <= str.x && pt.x > str.x) || (lastPos.x >= str.x && pt.x < str.x);
+                        if (crossed) {
+                            // Interpolate Y crossing point
+                            const tRatio = (str.x - lastPos.x) / (pt.x - lastPos.x);
+                            const intersectY = lastPos.y + (pt.y - lastPos.y) * tRatio;
+                            
+                            // Pluck string!
+                            str.vibration = 1.0;
+                            
+                            // Play pleasant synth note (using delay/echo)
+                            playSynthNote(str.freq, 'triangle', 0.8, 0.18, true);
+                            
+                            // Visual sparkles at pluck point
+                            createParticles({ x: str.x, y: intersectY }, themes[currentTheme](time, tipIndex, 5), 8);
+                            
+                            // Generate a nice shockwave ring
+                            ripples.push({
+                                x: str.x,
+                                y: intersectY,
+                                radius: 0,
+                                maxRadius: 50,
+                                life: 0.7,
+                                color: themes[currentTheme](time, tipIndex, 5)
+                            });
+                        }
+                    });
+                }
+            }
+            
+            // Store current position for next frame comparison
+            lastFingersState[h][tipIndex] = { x: pt.x, y: pt.y };
+        });
+    });
+}
+
+function spawnBubble() {
+    // Limit active bubbles
+    if (bubbles.filter(b => !b.popped).length >= 8) return;
+    
+    const rad = 25 + Math.random() * 25;
+    const freqIdx = Math.floor(Math.random() * BUBBLE_FREQS.length);
+    
+    bubbles.push({
+        x: rad + Math.random() * (width - rad * 2),
+        y: height + rad + 10,
+        radius: rad,
+        speedX: (Math.random() - 0.5) * 2.0,
+        speedY: -(1.5 + Math.random() * 2.2), // Speed drifting upwards
+        freq: BUBBLE_FREQS[freqIdx],
+        color: `hsl(${Math.random() * 360}, 100%, 75%)`,
+        popped: false,
+        popTime: 0
+    });
+}
+
+function updateAndDrawBubbles() {
+    // Control spawning speed based on frame count (approx every 1.5 seconds)
+    if (Math.random() < 0.013) {
+        spawnBubble();
+    }
+    
+    for (let i = bubbles.length - 1; i >= 0; i--) {
+        const b = bubbles[i];
+        
+        if (b.popped) {
+            b.popTime += 0.06;
+            if (b.popTime >= 1.0) {
+                bubbles.splice(i, 1);
+                continue;
+            }
+            
+            // Draw popping bubble outline expanding and fading (with parallax shift, depthFactor = -0.25)
+            const popX = b.x - parallaxX * 0.25;
+            const popY = b.y - parallaxY * 0.25;
+            ctx.beginPath();
+            ctx.arc(popX, popY, b.radius * (1 + b.popTime * 0.4), 0, Math.PI * 2);
+            ctx.strokeStyle = b.color;
+            ctx.lineWidth = 4 * (1 - b.popTime);
+            ctx.globalAlpha = 1 - b.popTime;
+            ctx.stroke();
+            ctx.globalAlpha = 1.0;
+            continue;
+        }
+        
+        // Update physics movement
+        b.x += b.speedX;
+        b.y += b.speedY;
+        
+        // Bounce off left/right edges
+        if (b.x - b.radius < 0 || b.x + b.radius > width) {
+            b.speedX *= -1;
+        }
+        
+        // Remove bubbles that float past the top edge
+        if (b.y + b.radius < -20) {
+            bubbles.splice(i, 1);
+            continue;
+        }
+        
+        // Calculate visual drawn coordinates (depthFactor = -0.25)
+        const drawX = b.x - parallaxX * 0.25;
+        const drawY = b.y - parallaxY * 0.25;
+        
+        // Check fingertip collision to pop against drawn position
+        currentHands.forEach((hand) => {
+            FINGER_TIPS.forEach((tipIndex) => {
+                const pt = mapToCanvas(hand[tipIndex]);
+                const d = Math.hypot(pt.x - drawX, pt.y - drawY);
+                
+                if (d < b.radius + 18) { // Fingertip bounding circle offset
+                    b.popped = true;
+                    
+                    // Play a gorgeous high chime synth bell
+                    playSynthNote(b.freq, 'sine', 0.6, 0.18, true);
+                    
+                    // Score reward
+                    score += 10;
+                    const scoreEl = document.getElementById('ui-score');
+                    if (scoreEl) scoreEl.innerText = score;
+                    
+                    // Burst of glittering particles at drawn location
+                    createParticles({ x: drawX, y: drawY }, b.color, 12);
+                    
+                    // POP expanding shockwave at drawn location
+                    ripples.push({
+                        x: drawX,
+                        y: drawY,
+                        radius: b.radius,
+                        maxRadius: b.radius * 2.2,
+                        life: 0.6,
+                        color: b.color
+                    });
+                }
+            });
+        });
+        
+        // Render bubble with 3D glass radial gradient reflection at drawn location
+        ctx.beginPath();
+        ctx.arc(drawX, drawY, b.radius, 0, Math.PI * 2);
+        
+        let grad = ctx.createRadialGradient(
+            drawX - b.radius * 0.3, drawY - b.radius * 0.3, b.radius * 0.05,
+            drawX, drawY, b.radius
+        );
+        
+        const bubbleColor = themes[currentTheme](time, i, 8);
+        grad.addColorStop(0, '#ffffff');
+        grad.addColorStop(0.3, bubbleColor);
+        grad.addColorStop(0.85, 'rgba(0, 0, 0, 0.15)');
+        grad.addColorStop(1.0, bubbleColor);
+        
+        ctx.fillStyle = grad;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+        ctx.lineWidth = 2;
+        ctx.shadowBlur = 12;
+        ctx.shadowColor = bubbleColor;
+        ctx.fill();
+        ctx.stroke();
+        ctx.shadowBlur = 0; // reset
+    }
+}
+
+function drawProceduralHand(hand, handIndex) {
+    const glowColor = themes[currentTheme](time, handIndex, 2);
+    
+    if (currentTheme === 'Ocean') {
+        // Draw Bioluminescent Webbing membranes between adjacent fingers
+        ctx.save();
+        ctx.shadowBlur = 10;
+        ctx.shadowColor = '#00ffff';
+        
+        // Finger base landmarks
+        const fingerBases = [5, 9, 13, 17];
+        for (let f = 0; f < fingerBases.length - 1; f++) {
+            const b1 = mapToCanvas(hand[fingerBases[f]]);
+            const b2 = mapToCanvas(hand[fingerBases[f+1]]);
+            const t1 = mapToCanvas(hand[fingerBases[f] + 3]); // Tip adjacent
+            const t2 = mapToCanvas(hand[fingerBases[f+1] + 3]);
+            
+            ctx.beginPath();
+            ctx.moveTo(b1.x, b1.y);
+            ctx.lineTo(t1.x, t1.y);
+            
+            // Webbing sag mathematical curve
+            const midX = (t1.x + t2.x) / 2;
+            const midY = (t1.y + t2.y) / 2 + 15;
+            ctx.quadraticCurveTo(midX, midY, t2.x, t2.y);
+            ctx.lineTo(b2.x, b2.y);
+            ctx.closePath();
+            
+            // Glowing translucent cyan-to-blue gradient fill
+            let grad = ctx.createLinearGradient(t1.x, t1.y, b2.x, b2.y);
+            grad.addColorStop(0, 'rgba(0, 255, 204, 0.28)');
+            grad.addColorStop(1, 'rgba(0, 80, 255, 0.04)');
+            
+            ctx.fillStyle = grad;
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(0, 255, 255, 0.4)';
+            ctx.lineWidth = 1.2;
+            ctx.stroke();
+        }
+        ctx.restore();
+        
+        // Draw primary neon skeleton lines
+        drawConnectors(ctx, hand, HAND_CONNECTIONS, { color: glowColor, lineWidth: 3 });
+    }
+    else if (currentTheme === 'Lava') {
+        // Shivering volcanic rock segments with glowing red core
+        HAND_CONNECTIONS.forEach((connection) => {
+            const pt1 = mapToCanvas(hand[connection[0]]);
+            const pt2 = mapToCanvas(hand[connection[1]]);
+            
+            const jitterX = (Math.random() - 0.5) * 3.5;
+            const jitterY = (Math.random() - 0.5) * 3.5;
+            
+            ctx.beginPath();
+            ctx.moveTo(pt1.x + jitterX, pt1.y + jitterY);
+            ctx.lineTo(pt2.x + jitterX, pt2.y + jitterY);
+            
+            ctx.strokeStyle = `hsl(${(15 + Math.random() * 20)}, 100%, 50%)`;
+            ctx.lineWidth = 5 + Math.sin(time * 6 + connection[0]) * 1.5;
+            ctx.shadowBlur = 12;
+            ctx.shadowColor = '#ff3300';
+            ctx.stroke();
+        });
+        ctx.shadowBlur = 0;
+    }
+    else if (currentTheme === 'Cyberpunk') {
+        // Mechanical piston tracks and glowing circuit joint nodes
+        ctx.save();
+        ctx.strokeStyle = '#00f0ff';
+        ctx.fillStyle = '#ff003c';
+        ctx.lineWidth = 2.2;
+        ctx.shadowBlur = 8;
+        ctx.shadowColor = '#00f0ff';
+        
+        // Draw square joint nodes
+        for (let i = 0; i < 21; i++) {
+            const pt = mapToCanvas(hand[i]);
+            ctx.fillRect(pt.x - 3.5, pt.y - 3.5, 7, 7);
+        }
+        
+        // Draw circuit connections
+        HAND_CONNECTIONS.forEach((connection) => {
+            const pt1 = mapToCanvas(hand[connection[0]]);
+            const pt2 = mapToCanvas(hand[connection[1]]);
+            
+            ctx.beginPath();
+            ctx.moveTo(pt1.x, pt1.y);
+            ctx.lineTo(pt2.x, pt2.y);
+            ctx.stroke();
+        });
+        ctx.restore();
+    }
+    else if (currentTheme === 'Galaxy') {
+        // Constellation star map hand aesthetic
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+        ctx.setLineDash([3, 4]); // Star constellation dotted lines
+        ctx.lineWidth = 1.2;
+        
+        HAND_CONNECTIONS.forEach((connection) => {
+            const pt1 = mapToCanvas(hand[connection[0]]);
+            const pt2 = mapToCanvas(hand[connection[1]]);
+            ctx.beginPath();
+            ctx.moveTo(pt1.x, pt1.y);
+            ctx.lineTo(pt2.x, pt2.y);
+            ctx.stroke();
+        });
+        
+        // Draw star joints
+        ctx.setLineDash([]);
+        for (let i = 0; i < 21; i++) {
+            const pt = mapToCanvas(hand[i]);
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, 3, 0, Math.PI * 2);
+            ctx.fillStyle = '#ffffff';
+            ctx.shadowBlur = 10;
+            ctx.shadowColor = themes[currentTheme](time, i, 21);
+            ctx.fill();
+        }
+        ctx.restore();
+    }
+    else {
+        // Rainbow / Default glowing connectors
+        drawConnectors(ctx, hand, HAND_CONNECTIONS, {
+            color: glowColor,
+            lineWidth: 2.5
+        });
+    }
+}
+
+/**
+ * MAIN RENDER PIPELINE
+ */
+function renderLoop(timestamp) {
+    requestAnimationFrame(renderLoop);
+    
+    let dt = (timestamp - lastTime) / 1000;
+    lastTime = timestamp;
+    time += dt;
+
+    // Update FPS Counter
+    framesThisSecond++;
+    if (timestamp > lastFpsTime + 1000) {
+        uiFps.innerText = framesThisSecond;
+        framesThisSecond = 0;
+        lastFpsTime = timestamp;
+    }
+
+    drawBackground();
+
+    // The main canvas will clear fully each frame since we handle ghosting via bgCanvas 
+    // BUT user requested trailing motion blur for fingertips.
+    // Instead of clearRect, we fade the main canvas using destination-out to keep it transparent
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.2)';
+    ctx.fillRect(0, 0, width, height);
+
+    // Enable Screen mode for additive light effects (like neon bloom)
+    ctx.globalCompositeOperation = 'screen'; // Creates glowy overlapping effects
+
+    // Update Holographic Parallax offsets
+    updateParallax();
+
+    // Update Fluid Dynamics grid
+    updateFlowField();
+
+    // Render Physics layer
+    updatePhysics();
+
+    // Update and draw Neon Painting Trails
+    updateAndDrawPaintTrails();
+
+    // Update and draw Harp Instrument
+    updateAndDrawHarp();
+    detectHarpPlucking();
+
+    // Update and draw floating bubbles
+    updateAndDrawBubbles();
+
+    // Update and draw Drum Machine
+    detectDrumTrigger();
+    drawDrumPads();
+
+    // Process Hand Logic if present
+    if (currentHands.length > 0) {
+        
+        // 1. Draw Procedural Hand Skin
+        currentHands.forEach((hand, handIndex) => {
+            drawProceduralHand(hand, handIndex);
+            
+            // Draw Landmarks with neon bloom
+            const glowColor = themes[currentTheme](time, handIndex, 2);
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = glowColor;
+            
+            // Only draw fingertips with intense bloom and spawn particles
+            FINGER_TIPS.forEach((tipIndex, idx) => {
+                const pt = mapToCanvas(hand[tipIndex]);
+                const tipCol = themes[currentTheme](time, idx, FINGER_TIPS.length);
+                
+                ctx.beginPath();
+                ctx.arc(pt.x, pt.y, 4, 0, Math.PI * 2);
+                ctx.fillStyle = '#fff';
+                ctx.fill();
+
+                // Generate constant spark particles at fingertips
+                if (Math.random() > 0.6) {
+                    createParticles(pt, tipCol, 1);
+                }
+            });
+            ctx.shadowBlur = 0; // Reset
+        });
+
+        // 2. Cross-Hand Interactions (Lightning & Gradients)
+        if (currentHands.length >= 2) {
+            const h1 = currentHands[0];
+            const h2 = currentHands[1];
+
+            const palm1 = mapToCanvas(h1[9]);
+            const palm2 = mapToCanvas(h2[9]);
+            const palmDist = getDist(palm1, palm2);
+
+            if (palmDist < 320) {
+                drawPlasmaSphere(palm1, palm2, palmDist);
+                uiGesture.innerText = "PLASMA CORE";
+                gestureClearTime = performance.now() + 1000;
+            } else {
+                // A. Rainbow Connecting Lines
+                FINGER_TIPS.forEach((tipIndex, idx) => {
+                    const pt1 = mapToCanvas(h1[tipIndex]);
+                    const pt2 = mapToCanvas(h2[tipIndex]);
+                    const dist = getDist(pt1, pt2);
+                    
+                    const col = themes[currentTheme](time, idx, FINGER_TIPS.length);
+                    
+                    // Lightning electric arc when very close (but not touching)
+                    if (dist < 150 && Math.random() > 0.5) {
+                        // Draw jagged lightning
+                        ctx.beginPath();
+                        ctx.moveTo(pt1.x, pt1.y);
+                        // Midpoint jitter
+                        const midX = (pt1.x + pt2.x)/2 + (Math.random() - 0.5) * 50;
+                        const midY = (pt1.y + pt2.y)/2 + (Math.random() - 0.5) * 50;
+                        ctx.lineTo(midX, midY);
+                        ctx.lineTo(pt2.x, pt2.y);
+                        
+                        ctx.strokeStyle = '#ffffff';
+                        ctx.shadowBlur = 20;
+                        ctx.shadowColor = col;
+                        ctx.lineWidth = 3;
+                        ctx.stroke();
+                    }
+
+                    // Normal flowing gradient line
+                    ctx.beginPath();
+                    ctx.moveTo(pt1.x, pt1.y);
+                    ctx.lineTo(pt2.x, pt2.y);
+                    
+                    // Create gradient that shifts over time
+                    let grad = ctx.createLinearGradient(pt1.x, pt1.y, pt2.x, pt2.y);
+                    grad.addColorStop(0, themes[currentTheme](time, idx, 5));
+                    grad.addColorStop(0.5, themes[currentTheme](time, idx + 1, 5));
+                    grad.addColorStop(1, themes[currentTheme](time, idx + 2, 5));
+                    
+                    ctx.strokeStyle = grad;
+                    ctx.lineWidth = 4;
+                    ctx.shadowBlur = 10;
+                    ctx.shadowColor = col;
+                    ctx.stroke();
+                    ctx.shadowBlur = 0;
+                });
+            }
+
+            // B. Mandala drawing if 10 tips are perfectly detected
+            // (Assuming if we have 2 hands, we draw lines connecting all tips in a star)
+            if (h1 && h2) {
+                // Combine all 10 tips
+                let allTips = FINGER_TIPS.map(t => mapToCanvas(h1[t])).concat(
+                              FINGER_TIPS.map(t => mapToCanvas(h2[t])) );
+                
+                ctx.save();
+                // Find center point to draw Mandala
+                let cx = allTips.reduce((sum, p) => sum + p.x, 0) / 10;
+                let cy = allTips.reduce((sum, p) => sum + p.y, 0) / 10;
+                
+                ctx.translate(cx, cy);
+                ctx.rotate(time * 0.5); // Slow rotation
+                
+                ctx.beginPath();
+                for (let i=0; i<10; i++) {
+                    const t1 = { x: allTips[i].x - cx, y: allTips[i].y - cy };
+                    const t2 = { x: allTips[(i+3)%10].x - cx, y: allTips[(i+3)%10].y - cy };
+                    ctx.moveTo(t1.x, t1.y);
+                    ctx.lineTo(t2.x, t2.y);
+                }
+                ctx.strokeStyle = `rgba(255, 255, 255, 0.2)`;
+                ctx.lineWidth = 1;
+                ctx.stroke();
+                ctx.restore();
+            }
+        }
+        
+        detectGestures();
+    }
+    
+    ctx.globalCompositeOperation = 'source-over'; // Restore
+}
+
+/**
+ * MEDIAPIPE INITIALIZATION
+ */
+function initMediaPipe() {
+    const hands = new Hands({locateFile: (file) => {
+        return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+    }});
+
+    hands.setOptions({
+        maxNumHands: 2,
+        modelComplexity: 1, 
+        minDetectionConfidence: 0.7,
+        minTrackingConfidence: 0.7
+    });
+
+    hands.onResults((results) => {
+        if (!audioCtx) return; // Wait for initialization
+
+        // Update global state for render loop to read from
+        uiHands.innerText = results.multiHandLandmarks ? results.multiHandLandmarks.length : 0;
+        
+        // Calculate velocity (rudimentary)
+        if (currentHands.length > 0 && results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+            let vSum = 0;
+            // check distance difference on index finger of hand 0 
+            const oldP = currentHands[0][8];
+            const newP = results.multiHandLandmarks[0][8];
+            if (oldP && newP) {
+                vSum += getDist(oldP, newP);
+                handVelocities = vSum; 
+            }
+        } else {
+            handVelocities = 0;
+        }
+
+        currentHands = results.multiHandLandmarks || [];
+        currentHandedness = results.multiHandedness || [];
+        updateHum(currentHands);
+    });
+
+    const camera = new Camera(videoElement, {
+        onFrame: async () => {
+            await hands.send({image: videoElement});
+        },
+        width: 1280,
+        height: 720,
+        facingMode: 'user'
+    });
+    
+    camera.start();
+}
+
+</script>
+</body>
+</html>
